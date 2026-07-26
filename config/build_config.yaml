@@ -1,0 +1,125 @@
+# ============================================================================
+# 自动构建 rj-codex —— 主配置文件
+# ----------------------------------------------------------------------------
+# 三个构建阶段：
+#   1) codex-cli     : 基于 bs5189-web/codex 锐捷分支编译出 codex.exe
+#   2) codex-desktop : 通过微软商店更新并固定指定/最新 Codex Desktop 快照
+#   3) rj-codex      : 基于 bs5189-web/rj-codex 执行 Windows 打包并自优化 SKILL.md
+#
+# 版本映射 version_matrix 是“工程化”核心：每个 rj-codex 发布版本必须显式声明
+# 对应的 codex-cli 分支/标签 与 codex-desktop 目标版本，避免三者在版本上错位。
+# ============================================================================
+
+# 全局工作目录（绝对路径，Windows 风格）。所有中间产物与导入源都落在这里。
+workspace:
+  root: "D:/rj_codex_build/automatic_codex_builder"
+  # 所有构建中间产物根目录
+  work_dir: "D:/rj_codex_build/.build-work"
+  # rj-codex-bak 0.3.1442 的本地镜像，用于离线参考 SKILL.md / 模型目录 / 资源
+  rj_codex_bak: "D:/rj_codex_build/rj-codex-bak"
+
+# 代理与网络：Windows 环境下编译/拉取常因网络需要代理。
+# 开启后所有 git / cargo / npm / 下载命令都会注入对应环境变量。
+proxy:
+  enabled: false
+  http_proxy: "http://127.0.0.1:7890"
+  https_proxy: "http://127.0.0.1:7890"
+  # git 专用代理（http.proxy），可为空沿用上方
+  git_proxy: ""
+  # cargo 专用（也吃 HTTP_PROXY/HTTPS_PROXY），可为空
+  cargo_proxy: ""
+
+# 重试与退避：Windows 编译失败（网络抖动、杀软占用、ACL）需要重试或换策略。
+retry:
+  max_attempts: 3
+  backoff_seconds: 30
+  backoff_multiplier: 2.0
+  # 被判为“可重试”的返回码/关键字；其余按致命错误处理，直接上抛。
+  transient_keywords:
+    - "timed out"
+    - "network is unreachable"
+    - "failed to fetch"
+    - "error: could not compile"
+    - "connection reset"
+    - "tls handshake"
+    - "proxyconnect"
+    - "Operation timed out"
+
+# ----------------------------------------------------------------------------
+# 阶段一：codex-cli 编译
+# ----------------------------------------------------------------------------
+codex_cli:
+  # 锐捷自维护的 codex 仓库（官方 codex 改编）
+  repo: "https://github.com/bs5189-web/codex.git"
+  # 默认 Rust 工具链
+  rust_toolchain: "stable"
+  # cargo 构建命令（与 rj-codex build-windows.mjs 保持一致）
+  build_command: ["cargo", "build", "--release", "-p", "codex-cli", "--bin", "codex"]
+  # cargo 构建目录相对仓库根（锐捷 fork 同样使用 codex-rs 布局）
+  cargo_root_rel: "codex-rs"
+  # 产物相对 cargo_root 的路径
+  artifact_rel: "target/release/codex.exe"
+  # 适配库：每个版本可声明一组补丁步骤（见 modules/adapters/codex_cli_adapter.py）
+  # 若 fork 已自带锐捷补丁，则标记为 pre_patched: true，跳过对应适配。
+  adaptations:
+    # 示例：默认启用的通用锐捷补丁（按版本可覆盖）
+    default_steps:
+      - home_ruizhi_env
+      - disable_openai_websockets
+      - bundled_models
+      - imagegen_skill
+      - auth_issuer
+
+# ----------------------------------------------------------------------------
+# 阶段二：codex-desktop 获取（微软商店）
+# ----------------------------------------------------------------------------
+codex_desktop:
+  # 微软商店包族名（OpenAI.Codex 为官方商店包，需按本机实际值核对）
+  package_family: "OpenAI.Codex"
+  # winget 的包 id（若商店包有对应 winget 入口则用于更新）
+  winget_id: "OpenAI.Codex"
+  # 目标版本："latest" 表示更新到商店最新；否则填具体版本号
+  target_version: "latest"
+  # 导入方式：msstore（更新+固定）或 external（直接指定已安装目录）
+  strategy: "msstore"
+  # 当 strategy=external 时，直接指定已存在的 Codex Desktop 安装目录
+  external_app_root: ""
+  # 导入到工作目录后的固定源目录名
+  imported_dir_name: "codex-desktop-source"
+
+# ----------------------------------------------------------------------------
+# 阶段三：rj-codex 打包
+# ----------------------------------------------------------------------------
+rj_codex:
+  repo: "https://github.com/bs5189-web/rj-codex.git"
+  # 打包入口（等价于 npm run build:windows）
+  build_command: ["node", "scripts/build-windows.mjs"]
+  # 需要注入的环境变量（与 SKILL.md / windows-0.3.1442-build.md 一致）
+  build_env:
+    RUIZHI_BUILD_CODEX: "1"
+    # RUIZHI_CODEX_CLIENT_VERSION 由 version_matrix 注入
+    ELECTRON_BUILDER_CACHE: ".work/electron-builder-cache"
+  # Windows 打包技能文档路径（相对仓库根），智能体将自优化此文件
+  skill_md_rel: "docs/build/skills/rj-codex-windows/SKILL.md"
+  # 期望产物（用于 verify）
+  expected_artifacts:
+    - "dist/installer/Ruizhi-Setup-{version}.exe"
+    - "dist/installer/ruizhi-windows-{version}.zip"
+    - "dist/installer/latest.yml"
+    - "dist/test-app-{version}/ChatGPT.exe"
+
+# ----------------------------------------------------------------------------
+# 版本矩阵：rj-codex 版本 -> codex-cli 分支/标签 + codex-desktop 版本
+# ----------------------------------------------------------------------------
+version_matrix:
+  "0.3.1442":
+    codex_cli:
+      ref: "ruizhi-0.3.1442"   # bs5189-web/codex 分支或 tag
+      pre_patched: false       # 是否需要本地适配补丁
+    codex_desktop:
+      version: "latest"        # 或具体版本号
+    rj_codex:
+      ref: "main"              # bs5189-web/rj-codex 分支或 tag
+
+# 默认构建的 rj-codex 版本（CLI 可覆盖）
+default_version: "0.3.1442"

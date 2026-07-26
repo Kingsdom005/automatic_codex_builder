@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "automatic-codex-builder"
+version = "0.3.1442"
+description = "自动化构建锐捷 rj-codex 的多智能体工作流：codex-cli 编译、codex-desktop 获取、rj-codex 打包与技能自优化"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
+[tool.setuptools]
+packages = ["acb", "acb.core", "acb.modules", "acb.agents"]
+
+[project.scripts]
+acb = "acb.cli:main"
