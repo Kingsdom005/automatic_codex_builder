@@ -10,10 +10,30 @@
 
 编辑 `config/build_config.yaml`：
 
-- `workspace.*`：工作目录与 `rj_codex_bak` 参考快照路径。
+- `workspace.root`：留空则**自动取本项目根目录**（`<project>/config/..`），做到通用、不依赖特定盘符；也可显式写绝对路径或相对路径。
+- `workspace.work_dir`：所有中间产物根目录，留空默认 `<root>/.build-work`；支持绝对路径或相对 `root`。
+- `workspace.rj_codex_bak`：可选，rj-codex 本地镜像快照，仅作离线参考（SKILL.md/资源）。若改用各阶段 `local_path` 指定本地仓库，则此项可留空。
+- `git.*`：远程仓库拉取策略。
+  - `shallow`：是否 `--depth=1` 浅克隆/浅拉取（默认 `true`，减少下载体积）。
+  - `update_existing`：本地已存在克隆时是否仍 `fetch` 最新（默认 `true`；`false` 则复用本地、离线友好）。
+  - `extra_clone_args` / `extra_fetch_args`：额外 git 参数，如 `["--filter=blob:none"]`。
+- `codex_cli.repo` / `rj_codex.repo`：远程仓库地址（通用，可改为任意 fork/分支）。
+- `codex_cli.local_path` / `rj_codex.local_path`：可选，指向**本地已克隆**的仓库目录；设置后跳过远程 clone/fetch，直接使用，适合离线或复用既有克隆。
 - `proxy`：若公司网络需代理，设 `enabled: true` 并填 `http_proxy/https_proxy`，必要时填 `git_proxy/cargo_proxy`。
 - `version_matrix`：每个 rj-codex 版本声明 `codex_cli.ref`（bs5189-web/codex 分支/tag）、`codex_desktop.version`、`rj_codex.ref`。
 - `codex_cli.adaptations.default_steps`：该版本需要的适配补丁步骤。
+
+### 运行时覆盖（CLI）
+
+路径与本地仓库也可在命令行覆盖，无需改配置文件：
+
+```powershell
+# 自定义工作目录（绝对或相对项目根）
+python -m acb.cli all --work-dir D:/build/rj-work
+
+# 直接复用本地已克隆的源码目录，跳过远程拉取
+python -m acb.cli all --local-codex-cli D:/src/codex --local-rj-codex D:/src/rj-codex
+```
 
 ## 2. 环境自检
 

@@ -24,6 +24,16 @@ class CodexCliBuilder(BuildModule):
     def _src_dir(self, ctx: BuildContext) -> str:
         return os.path.join(ctx.config.work_dir, "codex-cli-src")
 
+    def _src(self, ctx: BuildContext) -> str:
+        """解析源码目录：优先使用配置/CLI 指定的本地仓库目录，否则用克隆目录。"""
+        cfg = ctx.config.codex_cli
+        if getattr(cfg, "local_path", ""):
+            local = ctx.config.resolve_path(cfg.local_path)
+            if os.path.isdir(local):
+                return local
+            self.log.warning("配置的 local_path 不存在：%s，回退到克隆流程。", local)
+        return self._src_dir(ctx)
+
     def _exe_out(self, ctx: BuildContext) -> str:
         return os.path.join(ctx.config.work_dir, "artifacts", "codex.exe")
 
@@ -45,23 +55,50 @@ class CodexCliBuilder(BuildModule):
 
     def _prepare_repo(self, ctx: BuildContext) -> None:
         runner = ctx.runner
-        src = self._src_dir(ctx)
+        cfg = ctx.config.codex_cli
+        git_cfg = ctx.config.git
         ref = ctx.mapping.codex_cli_ref
+        src = self._src(ctx)
+
+        # 已指定本地仓库目录：直接复用，跳过克隆/拉取（通用离线场景）
+        if getattr(cfg, "local_path", "") and os.path.isdir(src):
+            self.log.info("使用本地仓库目录（跳过远程拉取）：%s", src)
+            return
+
+        # 按需拉取：本地无 .git 则克隆；否则按 update_existing 决定是否 fetch
         if not os.path.exists(os.path.join(src, ".git")):
             if os.path.exists(src):
                 shutil.rmtree(src)
+            clone = ["git", "clone"]
+            if git_cfg.shallow:
+                clone.append("--depth=1")
+            clone += list(git_cfg.extra_clone_args)
+            clone += [cfg.repo, src]
             runner.run(
-                ["git", "clone", "--filter=blob:none", ctx.config.codex_cli.repo, src],
+                clone,
                 retries=ctx.config.retry.max_attempts - 1,
                 retry_keywords=ctx.config.retry.transient_keywords,
             )
-        # 拉取指定 ref（支持分支或 tag）
-        runner.run(
-            ["git", "-C", src, "fetch", "--depth=1", "origin", ref],
-            retries=ctx.config.retry.max_attempts - 1,
-            retry_keywords=ctx.config.retry.transient_keywords,
-        )
-        runner.run(["git", "-C", src, "checkout", "--force", "FETCH_HEAD"])
+            self.log.info("已克隆 codex-cli 仓库 -> %s", src)
+        elif git_cfg.update_existing:
+            self.log.info("本地已有克隆，拉取最新：%s", src)
+        else:
+            self.log.info("复用本地克隆（update_existing=false）：%s", src)
+            return
+
+        # 拉取并切到目标 ref（支持分支或 tag）
+        if git_cfg.update_existing or not os.path.exists(os.path.join(src, ".git")):
+            fetch = ["git", "-C", src, "fetch"]
+            if git_cfg.shallow:
+                fetch.append("--depth=1")
+            fetch += list(git_cfg.extra_fetch_args)
+            fetch += ["origin", ref]
+            runner.run(
+                fetch,
+                retries=ctx.config.retry.max_attempts - 1,
+                retry_keywords=ctx.config.retry.transient_keywords,
+            )
+            runner.run(["git", "-C", src, "checkout", "--force", "FETCH_HEAD"])
 
     def _adapt(self, ctx: BuildContext) -> None:
         if ctx.mapping.codex_cli_pre_patched:
@@ -75,7 +112,7 @@ class CodexCliBuilder(BuildModule):
             self.log.info("[dry-run] 跳过适配补丁落地（仅记录步骤）：%s", steps)
             return
         adapter_ctx = AdapterContext(
-            repo_root=self._src_dir(ctx),
+            repo_root=self._src(ctx),
             rj_codex_bak=ctx.config.rj_codex_bak,
             codex_cli_version=ctx.version,
             toolchain=ctx.config.codex_cli.rust_toolchain,
@@ -86,7 +123,7 @@ class CodexCliBuilder(BuildModule):
 
     def _build(self, ctx: BuildContext) -> None:
         runner = ctx.runner
-        src = self._src_dir(ctx)
+        src = self._src(ctx)
         cargo_root = os.path.join(src, ctx.config.codex_cli.cargo_root_rel)
         cargo_env = {
             "RUSTUP_TOOLCHAIN": ctx.config.codex_cli.rust_toolchain,

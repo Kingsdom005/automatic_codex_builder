@@ -18,8 +18,10 @@ import sys
 
 from . import modules  # noqa: F401  触发 @register 装饰器注册各阶段
 from .core.config import BuildConfig
-from .core.logging_utils import setup_logging
+from .core.logging_utils import get_logger, setup_logging
 from .core.registry import all_modules
+
+log = get_logger("acb.cli")
 
 
 def _default_config_path() -> str:
@@ -96,6 +98,19 @@ def build_parser() -> argparse.ArgumentParser:
     parent.add_argument(
         "--dry-run", action="store_true", help="只验证逻辑与接线，不落地副作用"
     )
+    parent.add_argument(
+        "--work-dir", default=None, help="覆盖工作目录（绝对路径或相对项目根）"
+    )
+    parent.add_argument(
+        "--local-codex-cli",
+        default=None,
+        help="指向本地已克隆的 codex 仓库目录，跳过远程拉取",
+    )
+    parent.add_argument(
+        "--local-rj-codex",
+        default=None,
+        help="指向本地已克隆的 rj-codex 仓库目录，跳过远程拉取",
+    )
 
     sub = p.add_subparsers(dest="command")
 
@@ -141,6 +156,11 @@ def main(argv=None) -> int:
         return args.func(args, None)
 
     cfg = _load_config(args.config)
+    # 运行时覆盖（通用：路径与本地仓库均可由 CLI 指定，覆盖配置文件）
+    cfg.set_work_dir(getattr(args, "work_dir", None))
+    cfg.set_local_path("codex-cli", getattr(args, "local_codex_cli", None))
+    cfg.set_local_path("rj-codex", getattr(args, "local_rj_codex", None))
+    log.info("配置摘要：\n  " + "\n  ".join(cfg.summary_lines()))
     # 把 dry-run 透传给配置无关执行器
     return args.func(args, cfg)
 

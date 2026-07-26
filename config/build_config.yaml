@@ -10,13 +10,29 @@
 # 对应的 codex-cli 分支/标签 与 codex-desktop 目标版本，避免三者在版本上错位。
 # ============================================================================
 
-# 全局工作目录（绝对路径，Windows 风格）。所有中间产物与导入源都落在这里。
+# 全局工作目录。
+# 设计原则：通用、不依赖特定盘符。
+#   - root     留空 -> 自动取“本配置文件所在项目根目录”（<project>/config/..）。
+#               也可显式写绝对路径，或用相对路径（相对自动推断出的根目录）。
+#   - work_dir 留空 -> 默认 <root>/.build-work；可为绝对路径或相对 root。
+#   - rj_codex_bak 可选：rj-codex 的本地镜像快照，仅作离线参考（SKILL.md/资源），
+#               可留空。若通过各阶段 local_path 指定了本地仓库，则无需此项。
 workspace:
-  root: "D:/rj_codex_build/automatic_codex_builder"
-  # 所有构建中间产物根目录
-  work_dir: "D:/rj_codex_build/.build-work"
-  # rj-codex-bak 0.3.1442 的本地镜像，用于离线参考 SKILL.md / 模型目录 / 资源
-  rj_codex_bak: "D:/rj_codex_build/rj-codex-bak"
+  root: ""
+  work_dir: ".build-work"
+  rj_codex_bak: ""
+
+# git 仓库拉取策略（通用化：克隆/更新行为可配置）。
+# 系统“按需拉取”：本地无克隆则 clone；已有克隆时按 update_existing 决定是否 fetch。
+git:
+  # 浅克隆/浅拉取（--depth=1），大幅减少首次下载体积；false 走全量历史
+  shallow: true
+  # 本地已存在克隆时是否仍拉取最新；false=复用本地（离线/已锁定版本场景）
+  update_existing: true
+  # 额外 git clone 参数，例如 --filter=blob:none（仅下载必要对象）
+  extra_clone_args: ["--filter=blob:none"]
+  # 额外 git fetch 参数
+  extra_fetch_args: []
 
 # 代理与网络：Windows 环境下编译/拉取常因网络需要代理。
 # 开启后所有 git / cargo / npm / 下载命令都会注入对应环境变量。
@@ -51,6 +67,10 @@ retry:
 codex_cli:
   # 锐捷自维护的 codex 仓库（官方 codex 改编）
   repo: "https://github.com/bs5189-web/codex.git"
+  # 可选：指向本地已克隆的仓库目录；设置后跳过 clone/fetch，直接使用该目录。
+  # 适用场景：已离线准备好源码、或复用既有克隆避免重复下载。CLI 也可用
+  # --local-codex-cli 覆盖。相对路径相对项目根目录解析。
+  local_path: ""
   # 默认 Rust 工具链
   rust_toolchain: "stable"
   # cargo 构建命令（与 rj-codex build-windows.mjs 保持一致）
@@ -92,6 +112,9 @@ codex_desktop:
 # ----------------------------------------------------------------------------
 rj_codex:
   repo: "https://github.com/bs5189-web/rj-codex.git"
+  # 可选：指向本地已克隆的仓库目录；设置后跳过 clone/fetch，直接使用该目录。
+  # CLI 也可用 --local-rj-codex 覆盖。
+  local_path: ""
   # 打包入口（等价于 npm run build:windows）
   build_command: ["node", "scripts/build-windows.mjs"]
   # 需要注入的环境变量（与 SKILL.md / windows-0.3.1442-build.md 一致）

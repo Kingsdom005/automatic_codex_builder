@@ -29,9 +29,19 @@ class RjCodexBuilder(BuildModule):
     def _repo_dir(self, ctx: BuildContext) -> str:
         return os.path.join(ctx.config.work_dir, "rj-codex-src")
 
+    def _repo(self, ctx: BuildContext) -> str:
+        """解析仓库目录：优先使用配置/CLI 指定的本地仓库目录，否则用克隆目录。"""
+        cfg = ctx.config.rj_codex
+        if getattr(cfg, "local_path", ""):
+            local = ctx.config.resolve_path(cfg.local_path)
+            if os.path.isdir(local):
+                return local
+            self.log.warning("配置的 local_path 不存在：%s，回退到克隆流程。", local)
+        return self._repo_dir(ctx)
+
     def _vendor_app(self, ctx: BuildContext) -> str:
         return os.path.join(
-            self._repo_dir(ctx), "vendor", "codex-desktop", "windows", "current", "app"
+            self._repo(ctx), "vendor", "codex-desktop", "windows", "current", "app"
         )
 
     def preflight(self, ctx: BuildContext) -> List[str]:
@@ -51,22 +61,50 @@ class RjCodexBuilder(BuildModule):
 
     def _prepare_repo(self, ctx: BuildContext) -> None:
         runner = ctx.runner
-        repo = self._repo_dir(ctx)
+        git_cfg = ctx.config.git
+        cfg = ctx.config.rj_codex
+        repo = self._repo(ctx)
         ref = ctx.mapping.rj_codex_ref
-        if not os.path.exists(os.path.join(repo, ".git")):
-            if os.path.exists(repo):
-                shutil.rmtree(repo)
-            runner.run(
-                ["git", "clone", ctx.config.rj_codex.repo, repo],
-                retries=ctx.config.retry.max_attempts - 1,
-                retry_keywords=ctx.config.retry.transient_keywords,
-            )
-        runner.run(
-            ["git", "-C", repo, "fetch", "--depth=1", "origin", ref],
-            retries=ctx.config.retry.max_attempts - 1,
-            retry_keywords=ctx.config.retry.transient_keywords,
-        )
-        runner.run(["git", "-C", repo, "checkout", "--force", "FETCH_HEAD"])
+
+        # 已指定本地仓库目录：直接复用，跳过克隆/拉取（通用离线场景）
+        if getattr(cfg, "local_path", "") and os.path.isdir(repo):
+            self.log.info("使用本地仓库目录（跳过远程拉取）：%s", repo)
+        else:
+            # 按需拉取：本地无 .git 则克隆；否则按 update_existing 决定是否 fetch
+            if not os.path.exists(os.path.join(repo, ".git")):
+                if os.path.exists(repo):
+                    shutil.rmtree(repo)
+                clone = ["git", "clone"]
+                if git_cfg.shallow:
+                    clone.append("--depth=1")
+                clone += list(git_cfg.extra_clone_args)
+                clone += [cfg.repo, repo]
+                runner.run(
+                    clone,
+                    retries=ctx.config.retry.max_attempts - 1,
+                    retry_keywords=ctx.config.retry.transient_keywords,
+                )
+                self.log.info("已克隆 rj-codex 仓库 -> %s", repo)
+            elif git_cfg.update_existing:
+                self.log.info("本地已有克隆，拉取最新：%s", repo)
+            else:
+                self.log.info("复用本地克隆（update_existing=false）：%s", repo)
+
+            if git_cfg.update_existing or not os.path.exists(
+                os.path.join(repo, ".git")
+            ):
+                fetch = ["git", "-C", repo, "fetch"]
+                if git_cfg.shallow:
+                    fetch.append("--depth=1")
+                fetch += list(git_cfg.extra_fetch_args)
+                fetch += ["origin", ref]
+                runner.run(
+                    fetch,
+                    retries=ctx.config.retry.max_attempts - 1,
+                    retry_keywords=ctx.config.retry.transient_keywords,
+                )
+                runner.run(["git", "-C", repo, "checkout", "--force", "FETCH_HEAD"])
+
         # 安装依赖（npm 走代理）
         runner.run(
             ["npm", "install"],
@@ -130,7 +168,7 @@ class RjCodexBuilder(BuildModule):
         try:
             ctx.runner.run(
                 list(ctx.config.rj_codex.build_command),
-                cwd=self._repo_dir(ctx),
+                cwd=self._repo(ctx),
                 env_extra=env,
                 retries=ctx.config.retry.max_attempts - 1,
                 retry_keywords=ctx.config.retry.transient_keywords,
@@ -146,7 +184,7 @@ class RjCodexBuilder(BuildModule):
         self.log.info("已产出 %d 个产物。", len(ctx.rj_codex_artifacts))
 
     def _resolve_artifacts(self, ctx: BuildContext) -> List[str]:
-        repo = self._repo_dir(ctx)
+        repo = self._repo(ctx)
         out: List[str] = []
         for tpl in ctx.config.rj_codex.expected_artifacts:
             out.append(os.path.join(repo, tpl.replace("{version}", ctx.version)))
